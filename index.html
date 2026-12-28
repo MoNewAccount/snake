@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snake</title>
+<style>
+  :root {
+    --page: #20352c;
+    --board: #dbe5b4;
+    --board-alt: #d3deaa;
+    --snake: #2c5a41;
+    --head: #173527;
+    --food: #d8432e;
+    --text: #f1f4e2;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: var(--page);
+    color: var(--text);
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+  }
+  main { width: min(100%, 480px, calc(100vh - 150px)); min-width: 240px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+  h1 { margin: 0; font-size: 24px; }
+  .scores { display: flex; gap: 16px; font-variant-numeric: tabular-nums; }
+  .board { position: relative; touch-action: none; }
+  canvas { display: block; width: 100%; aspect-ratio: 1; border-radius: 6px; }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 16px;
+    text-align: center;
+    background: rgb(23 53 39 / 82%);
+    border-radius: 6px;
+  }
+  .overlay[hidden] { display: none; }
+  .overlay p { margin: 0; font-size: 20px; }
+  button {
+    font: inherit;
+    font-weight: bold;
+    padding: 12px 24px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--board);
+    color: var(--head);
+    cursor: pointer;
+  }
+  button:hover { background: #fff; }
+  button:focus-visible { outline: 3px solid var(--food); outline-offset: 3px; }
+  .help { margin: 12px 0 0; font-size: 14px; line-height: 1.5; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Snake</h1>
+    <div class="scores">
+      <span>Score <b id="score">0</b></span>
+      <span>Best <b id="best">0</b></span>
+    </div>
+  </header>
+  <div class="board" id="board">
+    <canvas id="game" width="960" height="960" aria-label="Snake game board"></canvas>
+    <div class="overlay" id="overlay">
+      <p id="message" role="status">Eat the food. Avoid the walls and yourself.</p>
+      <button id="play">Play</button>
+    </div>
+  </div>
+  <p class="help">Arrow keys, WASD or swipe to steer. Space or tap to pause.</p>
+</main>
+
+<script>
+// ---- Settings you can tweak ----
+const GRID = 20;         // squares per side
+const START_DELAY = 140; // milliseconds per move at the start
+const MIN_DELAY = 65;    // fastest speed
+const SPEED_UP = 3;      // milliseconds faster per food eaten
+
+const $ = id => document.getElementById(id);
+const canvas = $('game');
+const ctx = canvas.getContext('2d');
+const CELL = canvas.width / GRID;
+const css = getComputedStyle(document.documentElement);
+const color = name => css.getPropertyValue('--' + name).trim();
+const COLORS = {
+  board: color('board'), alt: color('board-alt'),
+  snake: color('snake'), head: color('head'), food: color('food')
+};
+
+const DIRS = {
+  up: { x: 0, y: -1 }, down: { x: 0, y: 1 },
+  left: { x: -1, y: 0 }, right: { x: 1, y: 0 }
+};
+const KEYS = {
+  ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right'
+};
+
+let snake, dir, turns, food, score, timer;
+let state = 'ready'; // ready | playing | paused | over
+let best = 0;
+try { best = Number(localStorage.getItem('snake-best')) || 0; } catch {}
+
+function reset() {
+  const mid = Math.floor(GRID / 2);
+  snake = [0, 1, 2].map(i => ({ x: mid - i, y: mid }));
+  dir = DIRS.right;
+  turns = [];
+  score = 0;
+  placeFood();
+  showScore();
+  draw();
+}
+
+function placeFood() {
+  const free = [];
+  for (let y = 0; y < GRID; y++)
+    for (let x = 0; x < GRID; x++)
+      if (!snake.some(s => s.x === x && s.y === y)) free.push({ x, y });
+  food = free.length ? free[Math.floor(Math.random() * free.length)] : null;
+}
+
+function showScore() {
+  $('score').textContent = score;
+  $('best').textContent = best;
+}
+
+function schedule() {
+  clearTimeout(timer);
+  timer = setTimeout(step, Math.max(MIN_DELAY, START_DELAY - score * SPEED_UP));
+}
+
+function step() {
+  if (turns.length) dir = turns.shift();
+  const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+  const eating = head.x === food.x && head.y === food.y;
+  // The tail moves out of the way unless the snake is growing.
+  const body = eating ? snake : snake.slice(0, -1);
+  const crashed = head.x < 0 || head.y < 0 || head.x >= GRID || head.y >= GRID ||
+    body.some(s => s.x === head.x && s.y === head.y);
+  if (crashed) return end('Game over. You scored ' + score + '.');
+
+  snake = [head, ...body];
+  if (eating) {
+    score++;
+    if (score > best) {
+      best = score;
+      try { localStorage.setItem('snake-best', best); } catch {}
+    }
+    showScore();
+    placeFood();
+  }
+  draw();
+  if (!food) return end('You filled the board. You win!');
+  schedule();
+}
+
+function overlay(message, button) {
+  $('message').textContent = message;
+  $('play').textContent = button;
+  $('overlay').hidden = false;
+  $('play').focus();
+}
+
+function play() {
+  if (state === 'playing') return;
+  if (state !== 'paused') reset();
+  state = 'playing';
+  $('overlay').hidden = true;
+  schedule();
+}
+
+function pause() {
+  if (state !== 'playing') return;
+  clearTimeout(timer);
+  state = 'paused';
+  overlay('Paused', 'Resume');
+}
+
+function end(message) {
+  clearTimeout(timer);
+  state = 'over';
+  overlay(message, 'Play again');
+}
+
+// Queue up to two turns so quick corners register, and ignore U-turns.
+function turn(name) {
+  if (state !== 'playing') return;
+  const next = DIRS[name];
+  const last = turns.length ? turns[turns.length - 1] : dir;
+  if (turns.length < 2 && next.x !== -last.x && next.y !== -last.y) turns.push(next);
+}
+
+function draw() {
+  for (let y = 0; y < GRID; y++)
+    for (let x = 0; x < GRID; x++) {
+      ctx.fillStyle = (x + y) % 2 ? COLORS.alt : COLORS.board;
+      ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+    }
+  if (food) {
+    ctx.fillStyle = COLORS.food;
+    ctx.beginPath();
+    ctx.arc((food.x + 0.5) * CELL, (food.y + 0.5) * CELL, CELL * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  snake.forEach((s, i) => {
+    ctx.fillStyle = i ? COLORS.snake : COLORS.head;
+    ctx.fillRect(s.x * CELL + 2, s.y * CELL + 2, CELL - 4, CELL - 4);
+  });
+  // Eyes sit toward the front of the head.
+  const cx = (snake[0].x + 0.5 + dir.x * 0.18) * CELL;
+  const cy = (snake[0].y + 0.5 + dir.y * 0.18) * CELL;
+  ctx.fillStyle = COLORS.board;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(cx + dir.y * side * CELL * 0.22, cy + dir.x * side * CELL * 0.22, CELL * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (KEYS[e.code]) {
+    e.preventDefault();
+    turn(KEYS[e.code]);
+  } else if (e.code === 'Space') {
+    e.preventDefault();
+    if (e.repeat) return;
+    state === 'playing' ? pause() : play();
+  }
+});
+// Space is handled on keydown, so stop it also clicking the focused button.
+document.addEventListener('keyup', e => { if (e.code === 'Space') e.preventDefault(); });
+
+let touch = null;
+canvas.addEventListener('pointerdown', e => {
+  touch = { x: e.clientX, y: e.clientY, moved: false };
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!touch) return;
+  const dx = e.clientX - touch.x, dy = e.clientY - touch.y;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+  turn(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
+  touch = { x: e.clientX, y: e.clientY, moved: true };
+});
+canvas.addEventListener('pointerup', () => {
+  if (touch && !touch.moved) pause();
+  touch = null;
+});
+canvas.addEventListener('pointercancel', () => { touch = null; });
+
+$('play').addEventListener('click', play);
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+reset();
+</script>
+</body>
+</html>
